@@ -1,0 +1,45 @@
+# Audits the fixture storefront from a container: `docker compose run --rm shopperf`.
+services:
+  fixture:
+    build:
+      context: .
+      target: build
+    command: ['node_modules/.bin/tsx', 'tests/fixtures/server.ts']
+    environment:
+      HOST: 0.0.0.0
+      PORT: '4600'
+      APP_ORIGIN: http://fixture-apps:4600
+    networks:
+      default:
+        aliases: [fixture-apps]
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4600/after').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  shopperf:
+    build: .
+    image: shopperf:local
+    depends_on:
+      fixture:
+        condition: service_healthy
+    command:
+      [
+        'audit',
+        'http://fixture:4600/before',
+        'http://fixture:4600/after',
+        '--runs',
+        '1',
+        '--html',
+        '/reports/report.html',
+      ]
+    volumes:
+      - ./reports:/reports
+    profiles: [audit]
