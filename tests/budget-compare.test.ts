@@ -28,6 +28,11 @@ describe('budgets', () => {
     );
     expect(() => parseBudget([])).toThrow('Budget must be a JSON object');
   });
+
+  it('rejects a score given in points and leaves an unmeasured lab metric unchecked', () => {
+    expect(() => parseBudget({ lab: { score: 80 } })).toThrow('lab.score is between 0 and 1');
+    expect(checkBudget({ lab: { score: 0.8 } }, { ...LAB, score: null }, null)[0]?.passed).toBeNull();
+  });
 });
 
 describe('compareReports', () => {
@@ -54,12 +59,39 @@ describe('compareReports', () => {
     expect(comparison.regressions).toBe(2);
   });
 
-  it('warns about single runs and mismatched devices, and refuses different page sets', () => {
-    const one = report([page(runs([3000]))]);
-    const comparison = compareReports(one, report([page(runs([2000]))], 'desktop'));
-    expect(comparison.warnings.join(' ')).toMatch(/Device differs.*Fewer than 3 runs/);
+  it('stays robust to a single outlier when more runs are added', () => {
+    const before = report([page(runs([3000, 3025, 3050, 3075, 3100]))]);
+    const after = report([page(runs([2600, 2725, 2750, 2775, 2800]))]);
+    expect(compareReports(before, after).pages[0]?.metrics.find((m) => m.metric === 'lcp')?.verdict).toBe('improved');
+  });
+
+  it('counts a change of exactly the minimum effect despite floating-point error', () => {
+    const before = report([page(runs([3000], { score: 0.26 }))]);
+    const after = report([page(runs([3000], { score: 0.29 }))]);
+    expect(compareReports(before, after).pages[0]?.metrics.find((m) => m.metric === 'score')?.verdict).toBe('improved');
+  });
+
+  it('reports a metric no run produced as unknown, not as a change', () => {
+    const before = report([page(runs([3000], { score: Number.NaN }))]);
+    const after = report([page(runs([3000], { score: 0.9 }))]);
+    expect(compareReports(before, after).pages[0]?.metrics.find((m) => m.metric === 'score')).toMatchObject({
+      before: null,
+      delta: null,
+      verdict: 'unknown',
+    });
+  });
+
+  it('warns about single runs and different paths, and refuses incomparable reports', () => {
+    const one = report([page(runs([3000]), undefined, 'https://shop.example/products/a')]);
+    const other = report([page(runs([2000]), undefined, 'https://shop.example/collections/all')]);
+    const comparison = compareReports(one, other);
+    expect(comparison.warnings.join(' ')).toMatch(/Fewer than 3 runs.*different paths/);
     expect(comparison.pages[0]?.metrics.find((m) => m.metric === 'lcp')?.verdict).toBe('improved');
     expect(() => compareReports(one, report([]))).toThrow('different numbers of pages');
+    expect(() => compareReports(one, report(other.pages, 'desktop'))).toThrow('different devices');
+    expect(() =>
+      compareReports(one, { ...other, failures: [{ url: 'https://shop.example/x', error: 'boom' }] }),
+    ).toThrow('failed to audit');
   });
 
   it('shows field data side by side without a verdict', () => {
@@ -80,7 +112,14 @@ describe('compareReports', () => {
       report([page(runs([3000, 3000, 3000]), field(240))]),
     );
     expect(comparison.pages[0]?.field).toEqual([
-      { metric: 'inp', label: 'Interaction to Next Paint', before: 180, after: 240 },
+      {
+        metric: 'inp',
+        label: 'Interaction to Next Paint',
+        before: 180,
+        after: 240,
+        beforeScope: 'url',
+        afterScope: 'url',
+      },
     ]);
     expect(comparison.regressions).toBe(0);
   });
