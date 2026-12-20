@@ -8,15 +8,15 @@ Core Web Vitals for Shopify storefronts, from the command line: Lighthouse lab r
 
 Most performance arguments in a theme project come from mixing these up. shopperf keeps them apart everywhere: separate sections, separate labels, separate budget entries.
 
-|               | Lab (Lighthouse)                                                                          | Field (Chrome UX Report)                                                     |
-| ------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| What it is    | One synthetic page load on this machine, with simulated mobile network and CPU throttling | 75th percentile of real Chrome users over the previous 28 days               |
-| Good for      | Finding causes, comparing a change before it ships, gating CI                             | Knowing what customers actually get; Google's page experience signals use it |
-| Not good for  | Claiming "customers see 2.4 s"                                                            | Judging a deploy from last week, or any page without enough traffic          |
-| Metrics       | LCP, CLS, TBT, FCP, Speed Index, Performance score                                        | LCP, INP, CLS, FCP, TTFB                                                     |
-| Interactivity | **TBT**, a proxy: INP needs real interactions and cannot be measured in a lab             | **INP**                                                                      |
+|               | Lab (Lighthouse)                                                                                   | Field (Chrome UX Report)                                                     |
+| ------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| What it is    | Synthetic page loads on this machine (median of N runs), with simulated network and CPU throttling | 75th percentile of real Chrome users over the previous 28 days               |
+| Good for      | Finding causes, comparing a change before it ships, gating CI                                      | Knowing what customers actually get; Google's page experience signals use it |
+| Not good for  | Claiming "customers see 2.4 s"                                                                     | Judging a deploy from last week, or any page without enough traffic          |
+| Metrics       | LCP, CLS, TBT, FCP, Speed Index, Performance score                                                 | LCP, INP, CLS, FCP, TTFB                                                     |
+| Interactivity | **TBT**, a proxy: INP needs real interactions and cannot be measured in a lab                      | **INP**                                                                      |
 
-Ratings use the Core Web Vitals thresholds (LCP 2.5 s / 4 s, INP 200 ms / 500 ms, CLS 0.1 / 0.25) and Lighthouse's mobile thresholds for TBT and Speed Index.
+Field ratings use the Core Web Vitals thresholds (LCP 2.5 s / 4 s, INP 200 ms / 500 ms, CLS 0.1 / 0.25). Lab ratings use Lighthouse's own scoring points for the device, so a rating never contradicts the score beside it: on mobile they match the Core Web Vitals for LCP, FCP and CLS; on desktop they are stricter (LCP 1.2 s / 2.4 s).
 
 ## Quick start
 
@@ -34,7 +34,7 @@ Audit the templates that matter (home, a collection, a product, the cart) rather
 
 ### Try it without a store
 
-The repository includes a small local storefront with two versions of a product page. `/before` has problems themes commonly ship with: a lazy-loaded hero image with no dimensions, a synchronous app script in `<head>`, render-blocking CSS, an announcement bar injected after load. `/after` fixes them.
+The repository includes a small local storefront with two versions of a product page. `/before` has problems themes commonly ship with: a lazy-loaded hero image with no dimensions, a synchronous app script in `<head>`, render-blocking CSS, an announcement bar injected after load. `/after` fixes them and also serves a smaller, correctly sized hero image (720×400 instead of 1800×1000), so part of its LCP gain comes from fewer bytes.
 
 ```bash
 pnpm fixture                                     # http://127.0.0.1:4600/before and /after
@@ -43,17 +43,19 @@ pnpm shopperf audit http://127.0.0.1:4600/after --json after.json
 pnpm shopperf compare before.json after.json --html compare.html
 ```
 
-Real output from that comparison (3 runs each, Apple M4 laptop):
+Real output from that comparison (3 runs each, Apple M4 laptop). The warning is expected here: the demo pairs two different paths on purpose.
 
 ```text
+! Page 1 has different paths (/before and /after); pages are paired by position.
+
 http://127.0.0.1:4600/before  →  http://127.0.0.1:4600/after
   LAB (median)                 before     after     change
   Performance score                74        97        +23  improved
   Largest Contentful Paint     5.68 s    2.40 s    −3.28 s  improved
   Cumulative Layout Shift       0.091     0.055     −0.036  improved
   Total Blocking Time            0 ms      0 ms      ±0 ms  within noise
-  First Contentful Paint       2.51 s    629 ms    −1.88 s  improved
-  Speed Index                  2.51 s    629 ms    −1.88 s  improved
+  First Contentful Paint       2.51 s    608 ms    −1.90 s  improved
+  Speed Index                  2.51 s    608 ms    −1.90 s  improved
 
 No regressions beyond noise.
 ```
@@ -86,7 +88,7 @@ For every page the report shows:
 - **Requests grouped by Shopify source**: theme assets (`/cdn/shop/t/…`), store files and product media, Shopify platform scripts, app embeds served from Shopify's CDN, app proxy routes (`/apps`, `/a`, `/community`, `/tools`), other first-party, and third-party.
 - Lighthouse's own **opportunities**, ranked by estimated savings.
 
-Diagnostics come from the run whose LCP is closest to the median, so they describe a typical load rather than an outlier.
+Diagnostics come from the run whose LCP is closest to the median, so they describe a typical load rather than an outlier. Redirects (for example to a store's password page) and Lighthouse's own warnings are shown above the page's numbers.
 
 ### Budgets
 
@@ -106,9 +108,9 @@ Compares two reports of the same pages, paired by position: the live theme and t
 A metric counts as **improved** or **regressed** only when:
 
 1. the median moved by at least a minimum effect (LCP 150 ms, FCP 100 ms, TBT 50 ms, Speed Index 200 ms, CLS 0.02, score 3 points), and
-2. with 3 or more runs on each side, the before and after ranges do not overlap.
+2. with 3 or more runs on each side, the move is larger than twice the run-to-run spread of the noisier side (1.4826 × the median absolute deviation, a robust standard deviation). Unlike a min–max range, this spread does not widen as you add runs, and one outlier barely moves it.
 
-Anything else is reported as **within noise**. The comparison warns when the reports used different devices, Lighthouse versions or throttling, or fewer than 3 runs. Field data is shown side by side but never gets a verdict: it covers the previous 28 days, so a deploy takes weeks to show up there.
+Anything else is reported as **within noise**; a metric missing on either side is **not measured**. This is a heuristic for reviewing changes, not a significance test. `compare` refuses reports measured on different devices or throttling, or containing pages that failed, and warns about different Lighthouse versions, paths that differ between paired pages, and fewer than 3 runs. Field data is shown side by side but never gets a verdict: it covers the previous 28 days, so a deploy takes weeks to show up there. Values marked “(origin)” are whole-site data; for a theme preview URL that means the live theme.
 
 `--fail-on-regression` exits 1 when any lab metric regressed.
 
@@ -116,7 +118,7 @@ Anything else is reported as **within noise**. The comparison warns when the rep
 
 ### Exit codes
 
-`0` success · `1` budget exceeded, or regression with `--fail-on-regression` · `2` bad arguments, unreadable files, or an audit that could not run.
+`0` success · `1` budget exceeded, or regression with `--fail-on-regression` · `2` bad arguments, unreadable files, Chrome not found, or a page that could not be audited. When one of several pages fails, the others are still measured and written to the reports, and the failure is listed.
 
 ## Field data
 
@@ -170,7 +172,7 @@ flowchart LR
   audit --> json["JSON report"]
   audit --> html["HTML report"]
   audit --> term["terminal"]
-  json --> compare["compare<br/>min effect + range overlap"]
+  json --> compare["compare<br/>min effect + robust spread"]
 ```
 
 Architecture, the report schema and the reasoning behind the noise rules are in [docs/architecture.md](docs/architecture.md) and the [decision records](docs/decisions).
@@ -179,7 +181,7 @@ Architecture, the report schema and the reasoning behind the noise rules are in 
 
 - Lab results depend on the machine. Lighthouse's simulated throttling reduces that but does not remove it; compare like with like.
 - One navigation per page, logged out, with an empty cache. Interactions (opening a cart drawer, choosing a variant) are not measured; that needs Lighthouse user flows.
-- Password-protected storefronts are measured as their password page.
+- Password-protected storefronts are measured as their password page; the report flags the redirect.
 - The Shopify request grouping follows URL conventions; a custom CDN or a headless storefront shows up as first-party or third-party.
 - Field data exists only for pages and origins with enough Chrome traffic.
 
@@ -189,8 +191,8 @@ Architecture, the report schema and the reasoning behind the noise rules are in 
 pnpm install
 pnpm exec playwright-core install chromium
 pnpm format:check && pnpm lint && pnpm typecheck
-pnpm test          # 46 unit tests, no browser
-pnpm test:e2e      # 3 tests: real Lighthouse runs against the fixture storefront
+pnpm test          # 58 unit tests, no browser
+pnpm test:e2e      # 4 tests: real Lighthouse runs against the fixture storefront
 pnpm screenshots   # re-creates docs/screenshots from real audits of the fixture
 ```
 

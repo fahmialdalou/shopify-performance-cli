@@ -24,11 +24,11 @@ Each run is a cold navigation: Lighthouse resets storage between runs by default
 
 ## Summarising
 
-`summarize` computes the **median, min and max per metric**. Medians of different metrics can come from different runs; that is deliberate, because a single "median run" (Lighthouse's own helper picks one by FCP and TTI) can still carry an outlier LCP. Diagnostics, which need one coherent run, come from `representativeRun`: the run whose LCP is closest to the median.
+`summarize` computes the **median, min, max and median absolute deviation per metric**. A metric that no run produced (Lighthouse leaves the score null when an audit errors) is `null`, never NaN or zero, and is reported as "not measured" everywhere downstream: ratings, budgets (`passed: null`) and comparisons (`unknown`). Medians of different metrics can come from different runs; that is deliberate, because a single "median run" (Lighthouse's own helper picks one by FCP and TTI) can still carry an outlier LCP. Diagnostics, which need one coherent run, come from `representativeRun`: the run whose LCP is closest to the median.
 
 ## Reading Lighthouse
 
-Lighthouse's TypeScript types are internal and change between majors. `lhr.ts` declares only the fields shopperf reads, and `diagnostics.ts` parses audit `details` defensively (a missing or reshaped audit yields an empty list, not a crash). Unit tests run against a trimmed real Lighthouse 13.9.1 result of the fixture page (`tests/fixtures/lhr-before.json`), so a Lighthouse upgrade that changes these shapes fails tests rather than silently emptying the report.
+Lighthouse's TypeScript types are internal and change between majors. `lhr.ts` declares only the fields shopperf reads, and `diagnostics.ts` parses audit `details` defensively (a missing or reshaped audit yields an empty list, not a crash). Unit tests run against a trimmed real Lighthouse 13.9.1 result of the fixture page (`tests/fixtures/lhr-before.json`). That file does not change when Lighthouse is upgraded; the end-to-end tests do: they run the installed Lighthouse and assert that every diagnostics field (LCP element and phases, discovery issues, render-blocking, third parties, layout shifts, unsized images, request groups, opportunities) is non-empty for the slow fixture page. A Lighthouse upgrade that renames or reshapes an audit fails them rather than silently emptying the report.
 
 Diagnostics use Lighthouse 13's insight audits: `lcp-breakdown-insight` (LCP element and phases), `lcp-discovery-insight` (lazy loading, fetchpriority, discoverability), `render-blocking-insight`, `third-parties-insight`, `cls-culprits-insight`, plus `unsized-images` and `network-requests`.
 
@@ -40,15 +40,15 @@ Diagnostics use Lighthouse 13's insight audits: `lcp-breakdown-insight` (LCP ele
 
 | Class                 | Rule                                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Document              | the page itself                                                                                                 |
+| Document              | the page itself (same path and query; `?section_id=` requests are not)                                          |
 | Theme assets          | same host, `/cdn/shop/t/…`                                                                                      |
-| Store files and media | same host `/cdn/shop/files/…` or `/cdn/shop/products/…`; `cdn.shopify.com/s/files/…`                            |
-| Shopify platform      | same host `/cdn/shopifycloud/…`; other `cdn.shopify.com` paths                                                  |
+| Store files and media | same host `/cdn/shop/…` outside `/cdn/shop/t/` (files, products, collections); `cdn.shopify.com/s/files/…`      |
+| Shopify platform      | same host `/cdn/shopifycloud/…` or `/cdn/fonts/…` (`font_url`); other `cdn.shopify.com` paths                   |
 | App embeds and blocks | `cdn.shopify.com/extensions/…`                                                                                  |
 | App proxy             | same host, first path segment `apps`, `a`, `community` or `tools` (the prefixes Shopify allows for app proxies) |
 | Third-party           | any other host                                                                                                  |
 
-It is a heuristic and the report says so. A page counts as a Shopify storefront when any request falls into a Shopify-hosted class.
+It is a heuristic and the report says so. Paths are added only when Shopify's documentation shows them (`font_url` and `collection_img_url` output, for example); other platform requests on the store's own host appear as other first-party. A page counts as a Shopify storefront when any request falls into a Shopify-hosted class.
 
 ## Field data
 
@@ -58,16 +58,16 @@ It is a heuristic and the report says so. A page counts as a Shopify storefront 
 
 Budgets check lab medians and field p75s. A field limit without field data is `passed: null` ("not checked"), never `true`.
 
-`compareReports` pairs pages by position and applies two rules before calling a change real: a minimum effect per metric, and, with at least 3 runs per side, non-overlapping ranges. See [ADR 2](decisions/0002-noise-rules-for-comparison.md).
+`compareReports` pairs pages by position (warning when their paths differ) and applies two rules before calling a change real: a minimum effect per metric, and, with at least 3 runs per side, a move larger than twice the robust standard deviation (1.4826 × MAD) of the noisier side. Both use a small epsilon, so a score change of exactly 3 points is not lost to floating-point error. It refuses reports from different devices or throttling, or with failed pages. See [ADR 2](decisions/0002-noise-rules-for-comparison.md).
 
 ## Report schema
 
-The JSON report is the contract between `audit` and `compare` (and anything else a team builds). It carries `schemaVersion: 1`; `compare` refuses other versions and files that are not shopperf reports.
+The JSON report is the contract between `audit` and `compare` (and anything else a team builds). It carries `schemaVersion: 1`; `compare` refuses other versions, files that are not shopperf reports, and reports whose pages lack the fields it reads.
 
 ```text
-Report { schemaVersion, tool { name, version }, createdAt, device, pages[] }
-PageReport { url, finalUrl, lab, field, diagnostics, budget[] }
-lab    { runs, metrics { score|lcp|cls|tbt|fcp|si: { median, min, max, values[] } }, lighthouseVersion, userAgent, throttling, warnings[] }
+Report { schemaVersion, tool { name, version }, createdAt, device, pages[], failures[{ url, error }] }
+PageReport { url, finalUrl, notices[], lab, field, diagnostics, budget[] }
+lab    { runs, metrics { score|lcp|cls|tbt|fcp|si: { median, min, max, mad (all null if never measured), values[] } }, lighthouseVersion, userAgent, throttling, warnings[] }
 field  { status: 'ok', data } | { status: 'not-requested' } | { status: 'no-data' } | { status: 'error', message }
 ```
 
@@ -77,10 +77,13 @@ One file with inline CSS, no scripts, no external requests, light and dark theme
 
 ## Failure modes
 
-| Situation                                | Behaviour                                          |
-| ---------------------------------------- | -------------------------------------------------- |
-| Chrome not found / fails to start        | Exit 2 with chrome-launcher's message              |
-| Page fails to load (DNS, no paint)       | Exit 2 with Lighthouse's runtime error             |
-| CrUX API error (bad key, quota)          | Audit completes; field section shows the error     |
-| No CrUX data                             | Field section says so; field budgets "not checked" |
-| Invalid budget, URL, run count or report | Exit 2 listing the problem(s)                      |
+| Situation                                 | Behaviour                                                       |
+| ----------------------------------------- | --------------------------------------------------------------- |
+| Chrome not found                          | Exit 2 naming the path and how to install Playwright's Chromium |
+| Chrome fails to start                     | Exit 2 with chrome-launcher's message                           |
+| Page fails to load (DNS, no paint, error) | Recorded in `failures`; other pages still audited; exit 2       |
+| Redirect, Lighthouse warning              | Shown as a notice above the page's numbers                      |
+| A metric missing in every run             | "not measured"; budget not checked; comparison `unknown`        |
+| CrUX API error (bad key, quota)           | Audit completes; field section shows the error                  |
+| No CrUX data                              | Field section says so; field budgets "not checked"              |
+| Invalid budget, URL, run count or report  | Exit 2 listing the problem(s)                                   |

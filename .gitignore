@@ -7,5 +7,3 @@ test-results/
 *.tsbuildinfo
 .DS_Store
 .env
-AGENTS.md
-CLAUDE.md
