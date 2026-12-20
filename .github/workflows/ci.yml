@@ -54,6 +54,9 @@ jobs:
         run: pnpm exec playwright-core install --with-deps --no-shell chromium
       - name: Lighthouse against the fixture storefront
         run: pnpm test:e2e
+        env:
+          # Ubuntu 24.04 restricts the unprivileged user namespaces Chrome's sandbox needs.
+          SHOPPERF_CHROME_FLAGS: --no-sandbox
 
   docker:
     runs-on: ubuntu-latest

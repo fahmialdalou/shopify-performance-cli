@@ -18,7 +18,8 @@ afterAll(() => fixture.close());
 
 const io = (): Io & { output: string[] } => {
   const output: string[] = [];
-  return { out: (text) => output.push(text), err: () => undefined, color: false, env: {}, output };
+  const env = { SHOPPERF_CHROME_FLAGS: process.env['SHOPPERF_CHROME_FLAGS'] };
+  return { out: (text) => output.push(text), err: (text) => process.stderr.write(text), color: false, env, output };
 };
 const json = async <T>(file: string) => JSON.parse(await readFile(path.join(dir, file), 'utf8')) as T;
 
