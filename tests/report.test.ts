@@ -93,4 +93,26 @@ describe('CLI', () => {
     expect(await run(['compare', path.join(dir, 'x.json'), path.join(dir, 'x.json')], target)).toBe(2);
     expect(target.errors.join('')).toContain('is not a shopperf JSON report');
   });
+
+  it('rejects a shopperf report with a malformed page', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'shopperf-'));
+    const broken = { ...report([page([lhrBefore()])]), pages: [{ url: 'https://shop.example/', lab: {} }] };
+    await writeFile(path.join(dir, 'b.json'), JSON.stringify(broken));
+    const target = io();
+    expect(await run(['compare', path.join(dir, 'b.json'), path.join(dir, 'b.json')], target)).toBe(2);
+    expect(target.errors.join('')).toContain('page 1 is malformed');
+  });
+});
+
+describe('notices and failures', () => {
+  it('shows redirects, warnings and failed pages in both reports, escaped', () => {
+    const entry = { ...page([lhrBefore()]), notices: ['Redirected to https://shop.example/password<script>'] };
+    const withFailure = { ...report([entry]), failures: [{ url: 'https://shop.example/gone', error: 'HTTP 404' }] };
+    const html = renderAuditHtml(withFailure);
+    expect(html).toContain('Redirected to https://shop.example/password&lt;script&gt;');
+    expect(html).toContain('Could not audit https://shop.example/gone: HTTP 404');
+    const text = formatAudit(withFailure);
+    expect(text).toContain('! Redirected to');
+    expect(text).toContain('✗ https://shop.example/gone: HTTP 404');
+  });
 });

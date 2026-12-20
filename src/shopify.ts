@@ -12,7 +12,7 @@ export const CATEGORY_LABELS: Record<RequestCategory, string> = {
   document: 'HTML document',
   theme: 'Theme assets',
   'shopify-files': 'Store files and product media',
-  'shopify-platform': 'Shopify platform scripts',
+  'shopify-platform': 'Shopify platform scripts and fonts',
   'app-extension': 'App embeds and blocks',
   'app-proxy': 'App proxy',
   'first-party-other': 'Other first-party',
@@ -33,7 +33,8 @@ export function classifyRequest(requestUrl: string, pageUrl: string): RequestCat
   } catch {
     return 'third-party';
   }
-  if (request.origin === page.origin && request.pathname === page.pathname) return 'document';
+  if (request.origin === page.origin && request.pathname === page.pathname && request.search === page.search)
+    return 'document';
   const path = request.pathname;
   if (request.hostname === 'cdn.shopify.com') {
     if (path.startsWith('/extensions/')) return 'app-extension';
@@ -42,8 +43,8 @@ export function classifyRequest(requestUrl: string, pageUrl: string): RequestCat
   }
   if (request.hostname !== page.hostname) return 'third-party';
   if (path.startsWith('/cdn/shop/t/')) return 'theme';
-  if (path.startsWith('/cdn/shop/files/') || path.startsWith('/cdn/shop/products/')) return 'shopify-files';
-  if (path.startsWith('/cdn/shopifycloud/')) return 'shopify-platform';
+  if (path.startsWith('/cdn/shop/')) return 'shopify-files';
+  if (path.startsWith('/cdn/shopifycloud/') || path.startsWith('/cdn/fonts/')) return 'shopify-platform';
   if (/^\/(apps|a|community|tools)\//.test(path)) return 'app-proxy';
   return 'first-party-other';
 }

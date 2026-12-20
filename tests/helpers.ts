@@ -33,7 +33,15 @@ export function page(
   field: FieldStatus = { status: 'not-requested' },
   url = 'http://127.0.0.1:4600/before',
 ): PageReport {
-  return { url, finalUrl: url, lab: summarize(runs), field, diagnostics: diagnose(runs[0] as Lhr), budget: [] };
+  return {
+    url,
+    finalUrl: url,
+    notices: [],
+    lab: summarize(runs),
+    field,
+    diagnostics: diagnose(runs[0] as Lhr),
+    budget: [],
+  };
 }
 
 export function report(pages: PageReport[], device: Report['device'] = 'mobile'): Report {
@@ -43,5 +51,6 @@ export function report(pages: PageReport[], device: Report['device'] = 'mobile')
     createdAt: '2026-12-20T12:00:00.000Z',
     device,
     pages,
+    failures: [],
   };
 }

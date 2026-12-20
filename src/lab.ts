@@ -3,11 +3,18 @@ import { launch } from 'chrome-launcher';
 import lighthouse, { desktopConfig } from 'lighthouse';
 import { chromium } from 'playwright-core';
 import type { Lhr } from './lhr.js';
-import { LAB_IDS, LAB_METRICS, median, type LabMetricId } from './metrics.js';
+import { LAB_IDS, LAB_METRICS, mad, median, type LabMetricId } from './metrics.js';
 
 export type Device = 'mobile' | 'desktop';
 
-export type MetricSample = { median: number; min: number; max: number; values: number[] };
+/** `median`, `min`, `max` and `mad` are null when no run produced the metric. */
+export type MetricSample = {
+  median: number | null;
+  min: number | null;
+  max: number | null;
+  mad: number | null;
+  values: number[];
+};
 
 export type LabSummary = {
   runs: number;
@@ -70,7 +77,11 @@ export function summarize(runs: Lhr[]): LabSummary {
   const metrics = Object.fromEntries(
     LAB_IDS.map((id) => {
       const values = runs.map((lhr) => metricValue(lhr, id)).filter((value) => Number.isFinite(value));
-      return [id, { median: median(values), min: Math.min(...values), max: Math.max(...values), values }];
+      const sample: MetricSample =
+        values.length === 0
+          ? { median: null, min: null, max: null, mad: null, values }
+          : { median: median(values), min: Math.min(...values), max: Math.max(...values), mad: mad(values), values };
+      return [id, sample];
     }),
   ) as Record<LabMetricId, MetricSample>;
   const { throttling, throttlingMethod } = first.configSettings;
@@ -85,16 +96,24 @@ export function summarize(runs: Lhr[]): LabSummary {
       throughputKbps: throttling.throughputKbps,
       cpuSlowdownMultiplier: throttling.cpuSlowdownMultiplier,
     },
-    warnings: [...new Set(runs.flatMap((lhr) => lhr.runWarnings))],
+    warnings: [
+      ...new Set([
+        ...runs.flatMap((lhr) => lhr.runWarnings),
+        ...LAB_IDS.filter((id) => metrics[id].median === null).map(
+          (id) => `${LAB_METRICS[id].label} could not be measured in any run.`,
+        ),
+      ]),
+    ],
   };
 }
 
 /** The run whose LCP is closest to the median, used for diagnostics so they describe a typical load. */
 export function representativeRun(runs: Lhr[]): Lhr {
-  const target = median(runs.map((lhr) => metricValue(lhr, 'lcp')));
-  const [best] = [...runs].sort(
-    (a, b) => Math.abs(metricValue(a, 'lcp') - target) - Math.abs(metricValue(b, 'lcp') - target),
-  );
-  if (!best) throw new Error('No Lighthouse runs');
-  return best;
+  const measured = runs.filter((lhr) => Number.isFinite(metricValue(lhr, 'lcp')));
+  const first = runs[0];
+  if (!first) throw new Error('No Lighthouse runs');
+  if (measured.length === 0) return first;
+  const target = median(measured.map((lhr) => metricValue(lhr, 'lcp')));
+  const distance = (lhr: Lhr) => Math.abs(metricValue(lhr, 'lcp') - target);
+  return measured.reduce((best, lhr) => (distance(lhr) < distance(best) ? lhr : best));
 }

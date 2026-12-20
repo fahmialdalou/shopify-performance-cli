@@ -37,6 +37,8 @@ export function parseBudget(value: unknown): Budget {
         problems.push(`Unknown ${section} metric "${key}" (use ${ids.join(', ')})`);
       else if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0)
         problems.push(`${section}.${key} must be a non-negative number`);
+      else if (section === 'lab' && key === 'score' && limit > 1)
+        problems.push('lab.score is between 0 and 1 (0.9 for a score of 90)');
       else parsed[key] = limit;
     }
     budget[section] = parsed;
@@ -58,17 +60,18 @@ export async function loadBudget(file: string): Promise<Budget> {
 
 /**
  * Lab limits apply to the median of the runs. The performance score is a minimum, every other
- * metric a maximum. A field limit with no field data is reported as not checked, not as passed.
+ * metric a maximum. A limit with no measurement (no field data, or a metric no run produced) is
+ * reported as not checked, never as passed or failed.
  */
 export function checkBudget(
   budget: Budget,
-  lab: Record<LabMetricId, number>,
+  lab: Record<LabMetricId, number | null>,
   field: Partial<Record<FieldMetricId, number>> | null,
 ): BudgetCheck[] {
   const checks: BudgetCheck[] = [];
   for (const [id, limit] of Object.entries(budget.lab ?? {}) as Array<[LabMetricId, number]>) {
     const actual = lab[id];
-    const passed = LAB_METRICS[id].higherIsBetter ? actual >= limit : actual <= limit;
+    const passed = actual === null ? null : LAB_METRICS[id].higherIsBetter ? actual >= limit : actual <= limit;
     checks.push({ source: 'lab', metric: id, label: LAB_METRICS[id].label, limit, actual, passed });
   }
   for (const [id, limit] of Object.entries(budget.field ?? {}) as Array<[FieldMetricId, number]>) {

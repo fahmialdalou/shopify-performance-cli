@@ -3,7 +3,7 @@ import { diagnose } from './diagnostics.js';
 import { fetchFieldData } from './field.js';
 import { representativeRun, runLighthouse, summarize, withChrome, type ChromeOptions, type Device } from './lab.js';
 import type { Lhr } from './lhr.js';
-import type { FieldMetricId } from './metrics.js';
+import type { FieldMetricId, LabMetricId } from './metrics.js';
 import { SCHEMA_VERSION, type FieldStatus, type PageReport, type Report } from './report/model.js';
 
 export type AuditOptions = ChromeOptions & {
@@ -26,35 +26,50 @@ async function field(url: string, options: AuditOptions): Promise<FieldStatus> {
   }
 }
 
-export async function audit(urls: string[], options: AuditOptions): Promise<Report> {
+async function auditPage(url: string, port: number, options: AuditOptions): Promise<PageReport> {
   const progress = options.onProgress ?? (() => undefined);
+  const runs: Lhr[] = [];
+  for (let run = 1; run <= options.runs; run++) {
+    progress(`${url}  run ${String(run)}/${String(options.runs)}`);
+    runs.push(await runLighthouse(url, port, options.device));
+  }
+  const lab = summarize(runs);
+  const representative = representativeRun(runs);
+  const fieldStatus = await field(url, options);
+  const fieldValues =
+    fieldStatus.status === 'ok'
+      ? (Object.fromEntries(
+          Object.entries(fieldStatus.data.metrics).map(([id, metric]) => [id, metric.p75]),
+        ) as Partial<Record<FieldMetricId, number>>)
+      : null;
+  const medians = Object.fromEntries(Object.entries(lab.metrics).map(([id, sample]) => [id, sample.median])) as Record<
+    LabMetricId,
+    number | null
+  >;
+  const finalUrl = representative.finalDisplayedUrl;
+  const redirected = new URL(finalUrl).href !== new URL(url).href;
+  return {
+    url,
+    finalUrl,
+    notices: [...(redirected ? [`Redirected to ${finalUrl}; the numbers describe that page.`] : []), ...lab.warnings],
+    lab,
+    field: fieldStatus,
+    diagnostics: diagnose(representative),
+    budget: options.budget ? checkBudget(options.budget, medians, fieldValues) : [],
+  };
+}
+
+/** Audits each page; a page that fails is recorded in `failures` and the others still run. */
+export async function audit(urls: string[], options: AuditOptions): Promise<Report> {
   const pages: PageReport[] = [];
+  const failures: Report['failures'] = [];
   await withChrome(options, async (port) => {
     for (const url of urls) {
-      const runs: Lhr[] = [];
-      for (let run = 1; run <= options.runs; run++) {
-        progress(`${url}  run ${String(run)}/${String(options.runs)}`);
-        runs.push(await runLighthouse(url, port, options.device));
+      try {
+        pages.push(await auditPage(url, port, options));
+      } catch (error) {
+        failures.push({ url, error: (error as Error).message });
       }
-      const lab = summarize(runs);
-      const fieldStatus = await field(url, options);
-      const fieldValues =
-        fieldStatus.status === 'ok'
-          ? (Object.fromEntries(
-              Object.entries(fieldStatus.data.metrics).map(([id, metric]) => [id, metric.p75]),
-            ) as Partial<Record<FieldMetricId, number>>)
-          : null;
-      const medians = Object.fromEntries(
-        Object.entries(lab.metrics).map(([id, sample]) => [id, sample.median]),
-      ) as Parameters<typeof checkBudget>[1];
-      pages.push({
-        url,
-        finalUrl: representativeRun(runs).finalDisplayedUrl,
-        lab,
-        field: fieldStatus,
-        diagnostics: diagnose(representativeRun(runs)),
-        budget: options.budget ? checkBudget(options.budget, medians, fieldValues) : [],
-      });
     }
   });
   return {
@@ -63,5 +78,6 @@ export async function audit(urls: string[], options: AuditOptions): Promise<Repo
     createdAt: new Date().toISOString(),
     device: options.device,
     pages,
+    failures,
   };
 }

@@ -49,6 +49,12 @@ describe('shopperf against a local storefront (real Lighthouse and Chromium)', (
     expect(page?.diagnostics.lcpIssues).toContain('LCP resources shouldn’t use loading=lazy');
     expect(page?.diagnostics.renderBlocking.some((item) => item.category === 'third-party')).toBe(true);
     expect(page?.diagnostics.unsizedImages).toHaveLength(1);
+    expect(page?.diagnostics.lcpElement?.selector).toMatch(/img/);
+    expect(page?.diagnostics.lcpPhases.map((phase) => phase.label)).toHaveLength(4);
+    expect(page?.diagnostics.thirdParties.length).toBeGreaterThan(0);
+    expect(page?.diagnostics.layoutShifts.length).toBeGreaterThan(0);
+    expect(page?.diagnostics.opportunities.length).toBeGreaterThan(0);
+    expect(page?.diagnostics.requests.some((group) => group.category === 'theme')).toBe(true);
     expect(page?.budget.find((check) => check.metric === 'lcp')?.passed).toBe(false);
     expect(await readFile(path.join(dir, 'before.html'), 'utf8')).toContain('Storefront performance report');
   });
@@ -79,6 +85,26 @@ describe('shopperf against a local storefront (real Lighthouse and Chromium)', (
     expect(lcp?.verdict).toBe('improved');
     expect(comparison.regressions).toBe(0);
     expect(target.output.join('\n')).toContain('No regressions beyond noise.');
+  });
+
+  it('keeps the other pages when one cannot be audited, and exits 2', async () => {
+    const code = await run(
+      [
+        'audit',
+        'http://127.0.0.1:1/',
+        `${fixture.origin}/after`,
+        '--runs',
+        '1',
+        '--json',
+        path.join(dir, 'partial.json'),
+        '-q',
+      ],
+      io(),
+    );
+    expect(code).toBe(2);
+    const report = await json<Report>('partial.json');
+    expect(report.pages.map((page) => page.url)).toEqual([`${fixture.origin}/after`]);
+    expect(report.failures[0]?.url).toBe('http://127.0.0.1:1/');
   });
 
   it('measures the desktop preset', async () => {

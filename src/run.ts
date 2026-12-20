@@ -103,6 +103,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
         if (options.html) await write(options.html, renderAuditHtml(report));
         if (!options.quiet) io.out(formatAudit(report, io.color));
         if (budgetFailed(report)) exitCode = 1;
+        if (report.failures.length > 0) {
+          if (options.quiet)
+            for (const failure of report.failures) io.err(`shopperf: could not audit ${failure.url}: ${failure.error}`);
+          exitCode = 2;
+        }
       },
     );
 
