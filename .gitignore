@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+reports/
+.shopperf/
+test-results/
+*.tsbuildinfo
+.DS_Store
+.env
+AGENTS.md
+CLAUDE.md
