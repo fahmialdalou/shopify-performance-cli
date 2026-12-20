@@ -1,4 +1,6 @@
+import type { MetricComparison } from '../compare.js';
 import type { LabSummary } from '../lab.js';
+import { formatValue, type MetricDefinition } from '../metrics.js';
 
 export const formatBytes = (bytes: number): string =>
   bytes >= 1024 * 1024
@@ -19,4 +21,27 @@ export function describeConditions(lab: LabSummary, device: string): string {
   return `${device}, ${network}, median of ${String(lab.runs)} run${lab.runs === 1 ? '' : 's'}, Lighthouse ${lab.lighthouseVersion}`;
 }
 
-export const RATING_TEXT = { good: 'good', 'needs-improvement': 'needs improvement', poor: 'poor' } as const;
+export function formatChange(definition: MetricDefinition, metric: MetricComparison): string {
+  const { delta } = metric;
+  if (delta === null) return 'n/a';
+  const sign = delta > 0 ? '+' : delta < 0 ? '−' : '±';
+  const size =
+    definition.unit === 'score' ? String(Math.round(Math.abs(delta) * 100)) : formatValue(definition, Math.abs(delta));
+  return sign + size;
+}
+
+export const VERDICT_TEXT = {
+  improved: 'improved',
+  regressed: 'regressed',
+  unchanged: 'within noise',
+  unknown: 'not measured',
+} as const;
+
+export const scopeNote = (scope: 'url' | 'origin' | null): string => (scope === 'origin' ? ' (origin)' : '');
+
+export const RATING_TEXT = {
+  good: 'good',
+  'needs-improvement': 'needs improvement',
+  poor: 'poor',
+  unknown: 'not measured',
+} as const;

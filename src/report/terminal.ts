@@ -1,11 +1,19 @@
 import type { Comparison } from '../compare.js';
-import { FIELD_METRICS, LAB_IDS, LAB_METRICS, formatValue, rate, type Rating } from '../metrics.js';
+import { FIELD_METRICS, LAB_IDS, LAB_METRICS, formatValue, labDefinition, rate, type Rating } from '../metrics.js';
 import type { PageReport, Report } from './model.js';
-import { RATING_TEXT, describeConditions, formatBytes, formatMs } from './format.js';
+import {
+  RATING_TEXT,
+  VERDICT_TEXT,
+  describeConditions,
+  formatBytes,
+  formatChange,
+  formatMs,
+  scopeNote,
+} from './format.js';
 
 type Paint = (code: number, text: string) => string;
 
-const RATING_COLOR: Record<Rating, number> = { good: 32, 'needs-improvement': 33, poor: 31 };
+const RATING_COLOR: Record<Rating, number> = { good: 32, 'needs-improvement': 33, poor: 31, unknown: 2 };
 
 function page(report: Report, entry: PageReport, paint: Paint): string[] {
   const lines: string[] = [];
@@ -14,10 +22,11 @@ function page(report: Report, entry: PageReport, paint: Paint): string[] {
   const rating = (value: Rating) => paint(RATING_COLOR[value], RATING_TEXT[value].padEnd(18));
 
   lines.push(bold(entry.url) + (entry.diagnostics.shopify ? dim('  (Shopify storefront)') : ''));
+  for (const notice of entry.notices) lines.push(paint(33, `  ! ${notice}`));
   lines.push('');
   lines.push(`  ${bold('LAB')}  ${dim(`synthetic load: ${describeConditions(entry.lab, report.device)}`)}`);
   for (const id of LAB_IDS) {
-    const definition = LAB_METRICS[id];
+    const definition = labDefinition(id, report.device);
     const sample = entry.lab.metrics[id];
     const range =
       entry.lab.runs > 1 ? dim(`${formatValue(definition, sample.min)} – ${formatValue(definition, sample.max)}`) : '';
@@ -94,7 +103,12 @@ function page(report: Report, entry: PageReport, paint: Paint): string[] {
           : FIELD_METRICS[check.metric as keyof typeof FIELD_METRICS];
       const mark = check.passed === null ? paint(2, '–') : check.passed ? paint(32, '✓') : paint(31, '✗');
       const comparator = 'higherIsBetter' in definition && definition.higherIsBetter ? '≥' : '≤';
-      const actual = check.actual === null ? 'no field data' : formatValue(definition, check.actual);
+      const actual =
+        check.actual === null
+          ? check.source === 'field'
+            ? 'no field data'
+            : 'not measured'
+          : formatValue(definition, check.actual);
       lines.push(
         `    ${mark} ${check.source} ${check.label} ${comparator} ${formatValue(definition, check.limit)}: ${actual}`,
       );
@@ -105,9 +119,11 @@ function page(report: Report, entry: PageReport, paint: Paint): string[] {
 
 export function formatAudit(report: Report, color = false): string {
   const paint: Paint = (code, text) => (color ? `\u001b[${String(code)}m${text}\u001b[0m` : text);
-  return report.pages
-    .flatMap((entry, index) => [...(index > 0 ? ['', ''] : []), ...page(report, entry, paint)])
-    .join('\n');
+  const failures = report.failures.map((failure) => paint(31, `✗ ${failure.url}: ${failure.error}`));
+  return [
+    ...report.pages.flatMap((entry, index) => [...(index > 0 ? ['', ''] : []), ...page(report, entry, paint)]),
+    ...(failures.length > 0 ? ['', ...failures] : []),
+  ].join('\n');
 }
 
 export function formatComparison(comparison: Comparison, color = false): string {
@@ -120,16 +136,9 @@ export function formatComparison(comparison: Comparison, color = false): string 
     lines.push(paint(2, `  LAB (median)${' '.repeat(17)}before     after     change`));
     for (const metric of entry.metrics) {
       const definition = LAB_METRICS[metric.metric];
-      const sign = metric.delta > 0 ? '+' : metric.delta < 0 ? '−' : '±';
-      const change =
-        definition.unit === 'score'
-          ? `${sign}${String(Math.round(Math.abs(metric.delta) * 100))}`
-          : `${sign}${formatValue(definition, Math.abs(metric.delta))}`;
-      const verdict = {
-        improved: paint(32, 'improved'),
-        regressed: paint(31, 'regressed'),
-        unchanged: paint(2, 'within noise'),
-      }[metric.verdict];
+      const change = formatChange(definition, metric);
+      const color = { improved: 32, regressed: 31, unchanged: 2, unknown: 33 }[metric.verdict];
+      const verdict = paint(color, VERDICT_TEXT[metric.verdict]);
       lines.push(
         `  ${metric.label.padEnd(26)} ${formatValue(definition, metric.before).padStart(8)}  ${formatValue(definition, metric.after).padStart(8)}  ${change.padStart(9)}  ${verdict}`,
       );
@@ -138,8 +147,11 @@ export function formatComparison(comparison: Comparison, color = false): string 
       lines.push(paint(2, '  FIELD (p75, previous 28 days; not used for verdicts)'));
       for (const row of entry.field) {
         const definition = FIELD_METRICS[row.metric];
-        const show = (value: number | null) => (value === null ? '–' : formatValue(definition, value));
-        lines.push(`  ${row.label.padEnd(26)} ${show(row.before).padStart(8)}  ${show(row.after).padStart(8)}`);
+        const show = (value: number | null, scope: 'url' | 'origin' | null) =>
+          value === null ? '–' : formatValue(definition, value) + scopeNote(scope);
+        lines.push(
+          `  ${row.label.padEnd(26)} ${show(row.before, row.beforeScope).padStart(8)}  ${show(row.after, row.afterScope).padStart(8)}`,
+        );
       }
     }
     lines.push('');

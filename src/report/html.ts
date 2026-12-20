@@ -4,12 +4,21 @@ import {
   LAB_IDS,
   LAB_METRICS,
   formatValue,
+  labDefinition,
   rate,
   type MetricDefinition,
   type Rating,
 } from '../metrics.js';
 import type { PageReport, Report } from './model.js';
-import { RATING_TEXT, describeConditions, formatBytes, formatMs } from './format.js';
+import {
+  RATING_TEXT,
+  VERDICT_TEXT,
+  describeConditions,
+  formatBytes,
+  formatChange,
+  formatMs,
+  scopeNote,
+} from './format.js';
 
 const escape = (value: string): string =>
   value
@@ -20,13 +29,13 @@ const escape = (value: string): string =>
     .replaceAll("'", '&#39;');
 
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f7f7f5;--card:#fff;--text:#1c1c1a;--muted:#62625d;--line:#e3e2dc;--good:#0a7d45;--ni:#a35b00;--poor:#c4261d;--lab:#2f5bd3;--field:#7a3fc2}
-@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--line:#33332f;--good:#3fbf7f;--ni:#f0a43a;--poor:#ff6b5e;--lab:#7f9dff;--field:#c39bff}}
+:root{color-scheme:light dark;--badge-text:#fff;--bg:#f7f7f5;--card:#fff;--text:#1c1c1a;--muted:#62625d;--line:#e3e2dc;--good:#0a7d45;--ni:#a35b00;--poor:#c4261d;--lab:#2f5bd3;--field:#7a3fc2}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--line:#33332f;--good:#3fbf7f;--ni:#f0a43a;--poor:#ff6b5e;--lab:#7f9dff;--field:#c39bff;--badge-text:#141413}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}header.top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:24px}
 h1{font-size:22px;margin:0}h2{font-size:18px;margin:0 0 4px;word-break:break-all}h3{font-size:14px;text-transform:uppercase;letter-spacing:.06em;margin:0}
 .muted{color:var(--muted)}.page{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px;margin-bottom:24px}
-.source{display:flex;align-items:center;gap:10px;margin:24px 0 10px}.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;color:#fff}
+.source{display:flex;align-items:center;gap:10px;margin:24px 0 10px}.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;color:var(--badge-text)}
 .badge.lab{background:var(--lab)}.badge.field{background:var(--field)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .metric{border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:10px 12px}
@@ -60,13 +69,13 @@ ${body}
 `;
 }
 
-function card(definition: MetricDefinition, value: number, rating: Rating, extra = ''): string {
+function card(definition: MetricDefinition, value: number | null, rating: Rating, extra = ''): string {
   return `<div class="metric ${rating}"><div class="name">${escape(definition.label)}</div><div class="value">${escape(formatValue(definition, value))}</div><div class="rating">${RATING_TEXT[rating]}</div>${extra}</div>`;
 }
 
 function labSection(report: Report, page: PageReport): string {
   const cards = LAB_IDS.map((id) => {
-    const definition = LAB_METRICS[id];
+    const definition = labDefinition(id, report.device);
     const sample = page.lab.metrics[id];
     const range =
       page.lab.runs > 1
@@ -135,7 +144,7 @@ function diagnostics(page: PageReport): string {
   if (d.renderBlocking.length > 0) {
     blocks.push(
       `<section><h3>Render-blocking requests</h3>${table(
-        ['Request', 'Source', 'Est. delay'],
+        ['Request', 'Source', 'Duration'],
         d.renderBlocking.map((item) => [
           `<code>${escape(item.url)}</code>`,
           escape(item.category),
@@ -202,7 +211,13 @@ function budget(page: PageReport): string {
     return [
       escape(`${check.source === 'lab' ? 'Lab' : 'Field'}: ${check.label}`),
       escape(`${comparator} ${formatValue(definition, check.limit)}`),
-      escape(check.actual === null ? 'no field data' : formatValue(definition, check.actual)),
+      escape(
+        check.actual === null
+          ? check.source === 'field'
+            ? 'no field data'
+            : 'not measured'
+          : formatValue(definition, check.actual),
+      ),
       status,
     ];
   });
@@ -214,6 +229,7 @@ export function renderAuditHtml(report: Report): string {
     .map(
       (page) => `<section class="page" aria-label="${escape(page.url)}">
 <h2>${escape(page.url)}</h2>${page.diagnostics.shopify ? '<span class="muted">Shopify storefront detected from its requests</span>' : ''}
+${page.notices.map((notice) => `<div class="warning">${escape(notice)}</div>`).join('')}
 ${labSection(report, page)}
 ${fieldSection(page)}
 <div class="source"><h3>Diagnostics</h3><span class="muted">from the run closest to the median LCP</span></div>
@@ -225,7 +241,9 @@ ${budget(page)}
   return shell(
     'Storefront performance report',
     `shopperf ${report.tool.version} · ${new Date(report.createdAt).toUTCString()}`,
-    pages,
+    report.failures
+      .map((failure) => `<div class="warning">Could not audit ${escape(failure.url)}: ${escape(failure.error)}</div>`)
+      .join('') + pages,
   );
 }
 
@@ -235,20 +253,15 @@ export function renderComparisonHtml(comparison: Comparison, version: string): s
     .map((page) => {
       const rows = page.metrics.map((metric) => {
         const definition = LAB_METRICS[metric.metric];
-        const sign = metric.delta > 0 ? '+' : metric.delta < 0 ? '−' : '±';
-        const change =
-          definition.unit === 'score'
-            ? `${sign}${String(Math.round(Math.abs(metric.delta) * 100))}`
-            : `${sign}${formatValue(definition, Math.abs(metric.delta))}`;
+        const change = formatChange(definition, metric);
         const percent =
           metric.deltaPercent === null
             ? ''
             : ` (${metric.deltaPercent > 0 ? '+' : ''}${metric.deltaPercent.toFixed(0)}%)`;
-        const verdict = {
-          improved: '<span class="improved">improved</span>',
-          regressed: '<span class="regressed">regressed</span>',
-          unchanged: '<span class="muted">within noise</span>',
-        }[metric.verdict];
+        const verdictClass = { improved: 'improved', regressed: 'regressed', unchanged: 'muted', unknown: 'muted' }[
+          metric.verdict
+        ];
+        const verdict = `<span class="${verdictClass}">${VERDICT_TEXT[metric.verdict]}</span>`;
         return [
           escape(metric.label),
           escape(formatValue(definition, metric.before)),
@@ -258,12 +271,17 @@ export function renderComparisonHtml(comparison: Comparison, version: string): s
         ];
       });
       const field = page.field.length
-        ? `<div class="source"><span class="badge field">Field</span><span class="muted">p75 over the previous 28 days. Shown for context only: a deploy needs weeks to show up here.</span></div>${table(
+        ? `<div class="source"><span class="badge field">Field</span><span class="muted">p75 over the previous 28 days. Shown for context only: a deploy needs weeks to show up here. “(origin)” marks whole-site data used when the URL has too little traffic; for a theme preview URL that is the live theme’s data.</span></div>${table(
             ['Metric', 'Before', 'After'],
             page.field.map((row) => {
               const definition = FIELD_METRICS[row.metric];
-              const show = (value: number | null) => (value === null ? '–' : formatValue(definition, value));
-              return [escape(row.label), escape(show(row.before)), escape(show(row.after))];
+              const show = (value: number | null, scope: 'url' | 'origin' | null) =>
+                value === null ? '–' : formatValue(definition, value) + scopeNote(scope);
+              return [
+                escape(row.label),
+                escape(show(row.before, row.beforeScope)),
+                escape(show(row.after, row.afterScope)),
+              ];
             }),
             [1, 2],
           )}`
