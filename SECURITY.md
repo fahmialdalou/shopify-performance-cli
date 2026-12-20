@@ -2,7 +2,7 @@
 
 ## Reporting
 
-Report vulnerabilities privately through GitHub's "Report a vulnerability" on this repository, not in a public issue. I aim to reply within a week.
+Report vulnerabilities privately through [GitHub security advisories](https://github.com/fahmialdalou/shopify-performance-cli/security/advisories/new), not in a public issue. I aim to reply within a week.
 
 ## What shopperf does
 
